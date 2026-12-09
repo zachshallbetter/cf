@@ -247,6 +247,34 @@ describe("cf workers versions create", () => {
 		expect(upload.metadata?.main_module).toBe("index.js");
 	});
 
+	it.each([
+		{ entry: "index.js", importPath: "./chunks/lazy.js" },
+		{ entry: "assets/index.js", importPath: "../chunks/lazy.js" },
+	])(
+		"preserves the prebuilt version entry path $entry",
+		async ({ entry, importPath }) => {
+			const upload = mockWorkerUpload();
+			const bundle = ".cloudflare/output/v1/workers/default/bundle";
+			await seed({
+				".cloudflare/output/v1/config.json": buildOutputRootConfig(),
+				".cloudflare/output/v1/workers/default/worker.config.json":
+					workerConfig({
+						manifest: { type: "partial", mainModule: entry, modules: {} },
+					}),
+				[`${bundle}/${entry}`]: `export default { async fetch() { const { value } = await import(${JSON.stringify(importPath)}); return new Response(value); } };`,
+				[`${bundle}/chunks/lazy.js`]: 'export const value = "ok";',
+			});
+
+			await expect(
+				runCf(["workers", "versions", "create", "--prebuilt"])
+			).resolves.toEqual({ exitCode: 0 });
+			expect(buildDelegateWasCalled()).toBe(false);
+			expect(upload.modules).toContain("chunks/lazy.js");
+			expect(upload.metadata?.main_module).toBe(entry);
+			expect(upload.modules).toContain(entry);
+		}
+	);
+
 	it("loads dotenv files for the recorded mode when --prebuilt omits --mode", async () => {
 		vi.stubEnv("CLOUDFLARE_API_TOKEN", undefined);
 		vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", undefined);
