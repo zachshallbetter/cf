@@ -32,62 +32,65 @@ describe("cf previews deploy — custom domains", () => {
 		vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", ACCOUNT_ID);
 	});
 
-	it("preserves a nested prebuilt preview entry path and lazy chunk", async () => {
-		const preview = {
-			id: "preview-id",
-			name: "feature",
-			slug: "feature",
-			urls: [],
-		};
-		const deployment = {
-			id: "deployment-id",
-			preview_id: preview.id,
-			preview_name: preview.name,
-			urls: [],
-		};
-		const bundle = ".cloudflare/output/v1/workers/default/bundle";
-		let metadata: unknown;
-		let multipart = "";
-		msw.use(
-			http.get("*/workers/workers/test-worker/previews/feature", () =>
-				HttpResponse.json(createFetchResult(preview))
-			),
-			http.get("*/previews/preview-id/deployments/latest", () =>
-				HttpResponse.json(createFetchResult(deployment))
-			),
-			http.post("*/previews/preview-id/deployments", async ({ request }) => {
-				multipart = await request.clone().text();
-				const form = await request.formData();
-				metadata = JSON.parse(await toString(form.get("metadata")));
-				return HttpResponse.json(createFetchResult(deployment));
-			})
-		);
-		await seed({
-			".cloudflare/output/v1/config.json": buildOutputRootConfig({
-				buildContext: { isPreview: true },
-			}),
-			".cloudflare/output/v1/workers/default/worker.config.json":
-				JSON.stringify({
-					name: "test-worker",
-					compatibilityDate: "2025-01-01",
-					manifest: {
-						type: "partial",
-						mainModule: "assets/index.js",
-						modules: {},
-					},
+	it.each(["partial", "complete"])(
+		"preserves a nested prebuilt preview entry path and lazy chunk (%s)",
+		async (manifestType) => {
+			const preview = {
+				id: "preview-id",
+				name: "feature",
+				slug: "feature",
+				urls: [],
+			};
+			const deployment = {
+				id: "deployment-id",
+				preview_id: preview.id,
+				preview_name: preview.name,
+				urls: [],
+			};
+			const bundle = ".cloudflare/output/v1/workers/default/bundle";
+			let metadata: unknown;
+			let multipart = "";
+			msw.use(
+				http.get("*/workers/workers/test-worker/previews/feature", () =>
+					HttpResponse.json(createFetchResult(preview))
+				),
+				http.get("*/previews/preview-id/deployments/latest", () =>
+					HttpResponse.json(createFetchResult(deployment))
+				),
+				http.post("*/previews/preview-id/deployments", async ({ request }) => {
+					multipart = await request.clone().text();
+					const form = await request.formData();
+					metadata = JSON.parse(await toString(form.get("metadata")));
+					return HttpResponse.json(createFetchResult(deployment));
+				})
+			);
+			await seed({
+				".cloudflare/output/v1/config.json": buildOutputRootConfig({
+					buildContext: { isPreview: true },
 				}),
-			[`${bundle}/assets/index.js`]:
-				'export default { async fetch() { const { value } = await import("../chunks/lazy.js"); return new Response(value); } };',
-			[`${bundle}/chunks/lazy.js`]: 'export const value = "ok";',
-		});
+				".cloudflare/output/v1/workers/default/worker.config.json":
+					JSON.stringify({
+						name: "test-worker",
+						compatibilityDate: "2025-01-01",
+						manifest: {
+							type: "partial",
+							mainModule: "assets/index.js",
+							modules: {},
+						},
+					}),
+				[`${bundle}/assets/index.js`]:
+					'export default { async fetch() { const { value } = await import("../chunks/lazy.js"); return new Response(value); } };',
+				[`${bundle}/chunks/lazy.js`]: 'export const value = "ok";',
+			});
 
-		await expect(
-			runCf(["previews", "deploy", "--preview-name", "feature", "--prebuilt"])
-		).resolves.toEqual({ exitCode: 0 });
-		expect(metadata).toMatchObject({ main_module: "assets/index.js" });
-		expect(multipart).toContain('name="files"; filename="assets/index.js"');
-		expect(multipart).toContain('name="files"; filename="chunks/lazy.js"');
-	});
+			await expect(
+				runCf(["previews", "deploy", "--preview-name", "feature", "--prebuilt"])
+			).resolves.toEqual({ exitCode: 0 });
+			expect(metadata).toMatchObject({ main_module: "assets/index.js" });
+			expect(multipart).toContain('name="files"; filename="assets/index.js"');
+			expect(multipart).toContain('name="files"; filename="chunks/lazy.js"');
+		}
+	);
 
 	it("uses the parent's hosting and returns custom domain URLs", async () => {
 		const preview = {

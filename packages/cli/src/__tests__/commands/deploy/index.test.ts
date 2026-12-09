@@ -979,18 +979,46 @@ describe("cf deploy", () => {
 		});
 
 		it.each([
-			{ entry: "index.js", importPath: "./chunks/lazy.js" },
-			{ entry: "assets/index.js", importPath: "../chunks/lazy.js" },
+			{
+				entry: "index.js",
+				importPath: "./chunks/lazy.js",
+				manifestType: "partial",
+			},
+			{
+				entry: "assets/index.js",
+				importPath: "../chunks/lazy.js",
+				manifestType: "partial",
+			},
+			{
+				entry: "index.js",
+				importPath: "./chunks/lazy.js",
+				manifestType: "complete",
+			},
+			{
+				entry: "assets/index.js",
+				importPath: "../chunks/lazy.js",
+				manifestType: "complete",
+			},
 		])(
-			"preserves the prebuilt entry path $entry in the upload",
-			async ({ entry, importPath }) => {
+			"preserves the prebuilt entry path $entry ($manifestType) in the upload",
+			async ({ entry, importPath, manifestType }) => {
 				const upload = mockWorkerUpload();
 				const bundle = ".cloudflare/output/v1/workers/default/bundle";
 				await seed({
 					".cloudflare/output/v1/config.json": buildOutputRootConfig(),
 					".cloudflare/output/v1/workers/default/worker.config.json":
 						workerConfig({
-							manifest: { type: "partial", mainModule: entry, modules: {} },
+							manifest: {
+								type: manifestType,
+								mainModule: entry,
+								modules:
+									manifestType === "complete"
+										? {
+												[entry]: { type: "esm" },
+												"chunks/lazy.js": { type: "esm" },
+											}
+										: {},
+							},
 						}),
 					[`${bundle}/${entry}`]: `export default { async fetch() { const { value } = await import(${JSON.stringify(importPath)}); return new Response(value); } };`,
 					[`${bundle}/chunks/lazy.js`]: 'export const value = "ok";',
