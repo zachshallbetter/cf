@@ -978,6 +978,33 @@ describe("cf deploy", () => {
 			).toBe(true);
 		});
 
+		it.each([
+			{ entry: "index.js", importPath: "./chunks/lazy.js" },
+			{ entry: "assets/index.js", importPath: "../chunks/lazy.js" },
+		])(
+			"preserves the prebuilt entry path $entry in the upload",
+			async ({ entry, importPath }) => {
+				const upload = mockWorkerUpload();
+				const bundle = ".cloudflare/output/v1/workers/default/bundle";
+				await seed({
+					".cloudflare/output/v1/config.json": buildOutputRootConfig(),
+					".cloudflare/output/v1/workers/default/worker.config.json":
+						workerConfig({
+							manifest: { type: "partial", mainModule: entry, modules: {} },
+						}),
+					[`${bundle}/${entry}`]: `export default { async fetch() { const { value } = await import(${JSON.stringify(importPath)}); return new Response(value); } };`,
+					[`${bundle}/chunks/lazy.js`]: 'export const value = "ok";',
+				});
+
+				const { exitCode } = await runCf(["deploy", "--prebuilt"]);
+
+				expect(exitCode).toBe(0);
+				expect(upload.modules).toContain("chunks/lazy.js");
+				expect(upload.metadata?.main_module).toBe(entry);
+				expect(upload.modules).toContain(entry);
+			}
+		);
+
 		it("rejects Preview Build Output", async () => {
 			await seed({
 				".cloudflare/output/v1/config.json": buildOutputRootConfig({
